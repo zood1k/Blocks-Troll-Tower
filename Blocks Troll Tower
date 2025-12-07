@@ -1,53 +1,70 @@
 local Players = game:GetService('Players')
+local RunService = game:GetService('RunService')
+local ReplicatedStorage = game:GetService('ReplicatedStorage')
+
 local Player = Players.LocalPlayer
 
-local function distance(a:BasePart, b:BasePart):number
-    return (a.Position - b.Position).Magnitude
+local connection -- Для отключения старого соединения
+
+local function distance(pos1: Vector3, pos2: Vector3): number
+    return (pos1 - pos2).Magnitude
 end
 
-local function getChar(plr)
-    plr = plr or Player
-    return plr.Character or plr.CharacterAdded:Wait()
-end
-
-local function getRoot(plr:Model):BasePart
-    plr = plr or Player
-    return getChar(plr):WaitForChild('HumanoidRootPart', 1)
-end
-
-local function get_closest_players()
-    local closest = {}
+local function startLoop()
+    -- Отключаем старое соединение, если есть
+    if connection then
+        connection:Disconnect()
+    end
     
-    for _,PLAYER in ipairs(Players:GetPlayers()) do
-        if PLAYER ~= Player then
-            local local_root = getRoot()
-            local target_root = getRoot(PLAYER)
-            if local_root and target_root and distance(local_root, target_root) <= 5 then
-                table.insert(closest, PLAYER)
+    connection = RunService.Heartbeat:Connect(function()
+        pcall(function()
+            local char = Player.Character
+            if not char or not char.Parent then return end
+            
+            local root = char:FindFirstChild('HumanoidRootPart')
+            if not root then return end
+            
+            local tool = char:FindFirstChildOfClass('Tool')
+            if not tool then return end -- Пропускаем, если инструмент не экипирован
+            
+            local localPos = root.Position
+            
+            local closest = {}
+            for _, targetPlayer in ipairs(Players:GetPlayers()) do
+                if targetPlayer ~= Player and targetPlayer.Character and targetPlayer.Character.Parent then
+                    local targetRoot = targetPlayer.Character:FindFirstChild('HumanoidRootPart')
+                    if targetRoot then
+                        if distance(localPos, targetRoot.Position) <= 5 then
+                            table.insert(closest, targetPlayer)
+                        end
+                    end
+                end
             end
-        end
-    end
-
-    return closest
-end
-
-local function get_equipped_tool_name()
-    local char = getChar()
-    if char then
-        for _,tool:Tool? in ipairs(char:GetChildren()) do
-            if tool:IsA('Tool') then
-                return tool.Name
+            
+            for _, plr in ipairs(closest) do
+                pcall(function()
+                    ReplicatedStorage.Events.Tools.Touched:FireServer(plr, tool.Name, Vector3.new(math.huge, math.huge, math.huge), 7)
+                end)
             end
-        end
-    end
-end
-
-while true do
-    local closest = get_closest_players()
-    for _,plr in ipairs(closest) do
-        task.spawn(function()
-            game:GetService("ReplicatedStorage").Events.Tools.Touched:FireServer(plr, get_equipped_tool_name(), Vector3.new(math.huge, math.huge, math.huge), 7)
         end)
-    end
-    game:GetService('RunService').RenderStepped:Wait()
+    end)
 end
+
+-- Запуск при загрузке персонажа
+if Player.Character then
+    startLoop()
+end
+Player.CharacterAdded:Connect(function()
+    task.wait(1) -- Ждем полной загрузки персонажа
+    startLoop()
+end)
+
+-- Защита от выхода из игры
+task.spawn(function()
+    while Player.Parent do
+        task.wait(1)
+    end
+    if connection then
+        connection:Disconnect()
+    end
+end)
